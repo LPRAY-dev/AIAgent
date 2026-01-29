@@ -1,4 +1,5 @@
 import os
+import sys
 import argparse
 from dotenv import load_dotenv
 from google import genai
@@ -18,34 +19,44 @@ parser.add_argument("user_prompt", type=str, help="User prompt")
 parser.add_argument("--verbose", action="store_true", help="Enable verbose output")
 args = parser.parse_args()
 
+
 if args.verbose == True:
     messages = [types.Content(role="user", parts=[types.Part(text=args.user_prompt)])]
 else:
     messages = [types.Content(role="user", parts=[types.Part(text=args.user_prompt)])]
 
-response = client.models.generate_content(
-    model="gemini-2.5-flash",
-    contents=messages,
-    config=types.GenerateContentConfig(
-        tools=[available_functions], system_instruction=system_prompt),
-)
+for _ in range(20):    
+    function_responses = []
+    
+    response = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=messages,
+        config=types.GenerateContentConfig(
+            tools=[available_functions], system_instruction=system_prompt),
+    )
 
-if response.usage_metadata == None:
-    raise RuntimeError(f"Error: API request failure")
+    if response.usage_metadata == None:
+        raise RuntimeError(f"Error: API request failure")
 
-user_prompt = args.user_prompt
-prompt_token = response.usage_metadata.prompt_token_count
-response_token = response.usage_metadata.candidates_token_count
+    if response.candidates is not None:
+        for r in response.candidates:
+            messages.append(r.content)
 
-if args.verbose == True:
-    print(f"User prompt: {user_prompt}")
-    print(f"Prompt tokens: {prompt_token}")
-    print(f"Response tokens: {response_token}")
+    user_prompt = args.user_prompt
+    prompt_token = response.usage_metadata.prompt_token_count
+    response_token = response.usage_metadata.candidates_token_count
+
+    if args.verbose == True:
+        print(f"User prompt: {user_prompt}")
+        print(f"Prompt tokens: {prompt_token}")
+        print(f"Response tokens: {response_token}")
 
     if response.function_calls is not None:
         for function_call in response.function_calls:
             function_call_result = call_function(function_call, verbose=args.verbose)
-
+            print(type(function_call_result))
+            function_responses.append(function_call_result)                
+            
             if not function_call_result.parts:
                 raise RuntimeError("Function call returned no parts")
 
@@ -57,25 +68,15 @@ if args.verbose == True:
             if part.function_response.response is None:
                 raise RuntimeError("Function call returned no response data")
 
-            print(f"-> {part.function_response.response}")
+            if args.verbose:
+                print(f"-> {part.function_response.response}")
+
+            messages.append(function_call_result)
+            
     else:
         print(response.text)
+        break
 
 else:
-    if response.function_calls is not None:
-        for function_call in response.function_calls:
-            function_call_result = call_function(function_call, verbose=args.verbose)
-
-            if not function_call_result.parts:
-                raise RuntimeError("Function call returned no parts")
-
-            part = function_call_result.parts[0]
-
-            if part.function_response is None:
-                raise RuntimeError("Function call returned no function_response")
-
-            if part.function_response.response is None:
-                raise RuntimeError("Function call returned no response data")
-
-    else:
-        print(response.text)
+    print("Agent did not produce a final response within 20 iterations.")
+    sys.exit(1)
